@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import Layout from './components/Layout'
-import { Alert, Btn, Field, inputCls } from './components/ui'
+import { Alert } from './components/ui'
 import { BUSINESS_NAME } from './lib/brand'
+import './login.css'
 import Sales from './pages/Sales'
 import SalesHistory from './pages/SalesHistory'
 import Cash from './pages/Cash'
@@ -36,26 +37,44 @@ function Login() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-sol-50 p-4">
-      <form onSubmit={onSubmit} className="w-full max-w-md bg-white rounded-3xl shadow p-8 space-y-5">
-        <h1 className="text-4xl font-extrabold text-sol-700 leading-tight">{BUSINESS_NAME}</h1>
-        <p className="text-lg text-gray-700">Escribe tu correo y tu contraseña para entrar.</p>
-        <Field label="Correo">
-          <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
-            autoComplete="username" autoCapitalize="none" spellCheck={false} className={inputCls} />
-        </Field>
-        <div>
-          <Field label="Contraseña">
-            <input type={show ? 'text' : 'password'} required value={password} onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password" className={inputCls} />
-          </Field>
-          <button type="button" onClick={() => setShow(!show)} className="mt-2 text-base font-semibold underline text-sol-900">
-            {show ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-          </button>
-        </div>
-        {error && <Alert>{error}</Alert>}
-        <Btn variant="good" disabled={loading} className="w-full py-4 text-xl">{loading ? 'Entrando…' : 'Entrar'}</Btn>
-      </form>
+    <main className="login">
+      <div className="login-shell">
+        <header className="login-hero">
+          <div className="login-brand">
+            <img src="/icon.svg" alt="" width="42" height="42" />
+            <p aria-label={BUSINESS_NAME}><span>Charcutería</span>Doña Sol</p>
+          </div>
+        </header>
+        <section className="login-panel" aria-labelledby="login-heading">
+          <form onSubmit={onSubmit} className="login-form">
+            <div className="login-intro">
+              <h1 id="login-heading">Entra a tu caja</h1>
+              <p>Gestiona tus pedidos, ventas e inventario.</p>
+            </div>
+            <div className="login-field">
+              <label htmlFor="login-email">Correo electrónico</label>
+              <input id="login-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username" autoCapitalize="none" spellCheck={false} />
+            </div>
+            <div className="login-field">
+              <label htmlFor="login-password">Contraseña</label>
+              <div className="login-password">
+                <input id="login-password" type={show ? 'text' : 'password'} required value={password}
+                  onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+                <button type="button" onClick={() => setShow(!show)} aria-controls="login-password"
+                  aria-label={show ? 'Ocultar contraseña' : 'Mostrar contraseña'}>
+                  {show ? 'Ocultar' : 'Mostrar'}
+                </button>
+              </div>
+            </div>
+            {error && <Alert>{error}</Alert>}
+            <button type="submit" disabled={loading} className="login-submit">
+              {loading ? 'Entrando…' : 'Entrar a la caja'} <span aria-hidden="true">→</span>
+            </button>
+            <Link className="login-store" to="/tienda">Ir a la tienda <span aria-hidden="true">↗</span></Link>
+          </form>
+        </section>
+      </div>
     </main>
   )
 }
