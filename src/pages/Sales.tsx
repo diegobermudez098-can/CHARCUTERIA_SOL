@@ -6,7 +6,7 @@ import { errMsg, toInt } from '../lib/db'
 import { paymentsPayload, validatePayments } from '../lib/sales'
 import type { Customer, Product } from '../lib/types'
 import { catalogForSale, posKey, readPos, savePos, type LocalPos, type PendingSale } from '../lib/localPos'
-import { Alert, Btn, Choice, Empty, Field, PageTitle, inputCls } from '../components/ui'
+import { Alert, Btn, Choice, Empty, Field, inputCls } from '../components/ui'
 import ProductPhoto from '../components/ProductPhoto'
 import Receipt from '../components/Receipt'
 
@@ -207,7 +207,7 @@ export default function Sales({ userId }: { userId: string }) {
 
   return (
     <>
-      <PageTitle>Vender</PageTitle>
+      <div className="register-title"><h1>Nueva venta</h1><p>Agrega productos para cobrar o guardar un pedido.</p></div>
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
       {!pos && <Alert>No se pudo leer la caja local de este navegador.</Alert>}
       {!online && <p role="status" className="mb-3 font-semibold">Sin internet · Cobros solo en efectivo y pedidos locales</p>}
@@ -241,9 +241,14 @@ export default function Sales({ userId }: { userId: string }) {
         </section>
       )}
 
-      <div className="grid lg:grid-cols-[1fr_27rem] gap-5 items-start">
-        <section aria-label="Productos" className="space-y-3">
-          <input aria-label="Buscar producto" placeholder="🔍 Buscar producto…" value={search} onChange={(e) => setSearch(e.target.value)} className={`${inputCls} mt-0`} />
+      <div className="register-grid">
+        <section aria-label="Productos" className="register-catalog">
+          <div className="register-section-title">
+            <h2>Catálogo</h2>
+            {products && <span>{products.filter((product) => product.stock > 0).length} disponibles</span>}
+          </div>
+          <input role="searchbox" aria-label="Buscar producto" placeholder="Buscar por nombre…" value={search}
+            onChange={(e) => setSearch(e.target.value)} className="register-search" />
           {products === null ? <Empty>{online ? 'Cargando productos…' : 'Conéctate una vez para descargar el catálogo de caja.'}</Empty> : !products.some((p) => p.stock > 0) ? (
             <div className="bg-white rounded-2xl border-2 border-gray-200 text-center p-8 space-y-4">
               <p className="text-2xl font-bold">Todavía no hay productos para vender</p>
@@ -251,20 +256,22 @@ export default function Sales({ userId }: { userId: string }) {
               <Link to="/productos" className="inline-block rounded-xl bg-sol-700 hover:bg-sol-900 text-white font-bold text-lg px-6 py-3">Ir a Productos</Link>
             </div>
           ) : results.length === 0 ? <Empty>No encontré “{search}”</Empty> : (
-            <ul className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <ul className="register-products">
               {results.map((p) => {
                 const inCart = cart.some((l) => l.product.id === p.id)
                 return (
                   <li key={p.id}>
                     <button type="button" onClick={() => add(p)} aria-label={`Agregar ${p.name}`}
-                      className={`w-full h-full text-left rounded-2xl border-2 bg-white overflow-hidden flex flex-col hover:border-sol-700 active:bg-sol-50 ${inCart ? 'border-green-600 ring-2 ring-green-600' : 'border-gray-200'}`}>
-                      <ProductPhoto name={p.name} url={p.image_url} className="w-full h-24 sm:h-28 text-4xl" />
-                      <span className="p-3 block">
-                        <span className="block text-lg font-bold leading-tight">{p.name}</span>
-                        <span className="block text-base font-semibold text-sol-900">{formatCOP(p.price)}{p.sale_mode === 'weight' ? ' el kilo' : ''}</span>
-                        <span className="block text-sm text-gray-600">Hay {formatQuantity(p.sale_mode, p.stock)}</span>
-                        {inCart && <span className="block text-sm font-bold text-green-700">✓ En la venta</span>}
+                      className="register-product" data-selected={inCart}>
+                      {p.image_url && !p.image_url.startsWith('emoji:')
+                        ? <ProductPhoto key={p.image_url} name={p.name} url={p.image_url} className="register-thumb" />
+                        : <span aria-hidden="true" className="register-thumb">{p.name.trim().slice(0, 2).toUpperCase()}</span>}
+                      <span className="register-product-copy">
+                        <strong>{p.name}</strong>
+                        <span>{formatCOP(p.price)}{p.sale_mode === 'weight' ? ' / kg' : ''}</span>
+                        <small>Hay {formatQuantity(p.sale_mode, p.stock)}</small>
                       </span>
+                      <span aria-hidden="true" className="register-add">{inCart ? '✓' : '+'}</span>
                     </button>
                   </li>
                 )
@@ -273,9 +280,17 @@ export default function Sales({ userId }: { userId: string }) {
           )}
         </section>
 
-        <section id="venta-actual" aria-label="Venta actual" className="scroll-mt-4 bg-white rounded-2xl border-2 border-gray-200 p-4 space-y-4 lg:sticky lg:top-4">
-          <h3 className="text-2xl font-extrabold">La venta</h3>
-          {lines.length === 0 ? <Empty>Toca un producto de la lista para agregarlo</Empty> : (
+        <section id="venta-actual" aria-label="Venta actual" className="register-ticket">
+          <div className="register-section-title"><h2>Venta actual</h2><span>{lines.length} en la venta</span></div>
+          {lines.length === 0 ? (
+            <>
+              <div className="register-empty">
+                <strong>La venta está vacía</strong>
+                <p>Selecciona un producto del catálogo para comenzar.</p>
+              </div>
+              <div className="register-empty-total"><span>Total a cobrar</span><b>{formatCOP(0)}</b></div>
+            </>
+          ) : (
             <ul className="divide-y-2 divide-gray-100">
               {lines.map((l) => {
                 const weight = l.product.sale_mode === 'weight'
@@ -324,9 +339,9 @@ export default function Sales({ userId }: { userId: string }) {
 
           {lines.length > 0 && (
             <div className="border-t-2 pt-4 space-y-4">
-              <p className="flex justify-between items-baseline gap-2">
+              <p className="register-total">
                 <span className="text-xl font-bold">Total a cobrar</span>
-                <span className="text-4xl font-extrabold text-sol-900">{formatCOP(total)}</span>
+                <span className="register-amount">{formatCOP(total)}</span>
               </p>
 
               <div>
@@ -376,9 +391,9 @@ export default function Sales({ userId }: { userId: string }) {
         </section>
       </div>
       {lines.length > 0 && (
-        <div className="sticky bottom-0 z-30 mt-3 bg-white p-2 shadow-lg lg:hidden">
-          <a href="#venta-actual" className="block rounded-xl bg-sol-700 p-3 text-center font-bold text-white">
-            Ver venta · {lines.length} productos · {formatCOP(total)}
+        <div className="register-mobile">
+          <a href="#venta-actual">
+            <span>Ver venta · {lines.length}</span><strong>{formatCOP(total)} <span aria-hidden="true">→</span></strong>
           </a>
         </div>
       )}
