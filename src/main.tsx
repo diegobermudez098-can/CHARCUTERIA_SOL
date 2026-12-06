@@ -12,7 +12,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   </React.StrictMode>,
 )
 
-// PWA instalable. El service worker NO guarda datos en caché: ventas e inventario siempre requieren conexión.
+// La PWA conserva los archivos de la aplicación para volver a abrir la caja sin conexión.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => undefined) })
 }

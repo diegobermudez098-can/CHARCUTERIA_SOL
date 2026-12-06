@@ -15,10 +15,12 @@ Stack: React + TypeScript + Vite · Tailwind CSS · React Router · Supabase (Po
 - **Pedidos:** la tienda pública (`/tienda`) guarda pedidos; el personal los gestiona en **Pedidos** y los convierte en venta solo al cobrarlos. Consulta de estado por enlace secreto (`/pedido/<token>`). Enlace a WhatsApp (solo abre el chat; no envía ni confirma nada).
 - **Reportes:** ventas, recibido por medio de pago, fiados, abonos, por cobrar, productos más vendidos, existencias y stock bajo, costo estimado, ganancia bruta y resultado estimado. Exportación a CSV (ventas, más vendidos, existencias).
 - **Auditoría:** historial de solo consulta de acciones importantes.
-- **PWA instalable** (sin caché de datos: ventas e inventario requieren conexión).
+- **Caja local instalable:** después de entrar con conexión y cargar el catálogo, puedes recuperar el carrito, guardar pedidos presenciales y cobrar en efectivo sin internet. Al recuperar conexión con **Vender** abierto, se envían los cobros pendientes.
 
 ## Pendiente / límites conocidos
-- No hay sincronización offline (por diseño).
+- El modo sin internet está pensado para un equipo de caja. Usa el mismo navegador y cuenta. Los pedidos presenciales guardados quedan en ese equipo hasta cobrarlos. Borrar los datos del sitio elimina los pendientes locales.
+- Antes de cerrar el turno, vuelve a **Vender** y comprueba que los cobros se hayan sincronizado. La fecha y el turno de la venta en el servidor corresponden al momento de sincronización.
+- La primera entrada, los fiados y transferencias sin conexión, la tienda pública, la edición del inventario y los reportes requieren conexión. Si caduca la sesión, vuelve a entrar en línea con la misma cuenta para retomar los pendientes.
 - La entrega a domicilio: el costo se muestra al cliente, pero la venta registra solo los productos; el domicilio se cobra aparte.
 - El pedido no reserva stock: la disponibilidad se revalida al convertirlo en venta.
 - Un pago de pedido en línea no existe: el pago se acuerda con el negocio.
