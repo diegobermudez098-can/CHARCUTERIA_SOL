@@ -11,6 +11,10 @@ import ProductPhoto from '../components/ProductPhoto'
 import Receipt from '../components/Receipt'
 
 type PayMode = 'cash' | 'transfer' | 'credit' | 'mixed'
+const payModes: { value: PayMode; label: string; icon: string }[] = [
+  { value: 'cash', label: 'Efectivo', icon: '💵' }, { value: 'transfer', label: 'Transferencia', icon: '📱' },
+  { value: 'credit', label: 'Fiado', icon: '📒' }, { value: 'mixed', label: 'Varias formas', icon: '🔀' },
+]
 
 const money = (s: string): number => (s.trim() === '' ? 0 : parseCOP(s))
 const gramChips: [number, string][] = [[250, '¼ kilo'], [500, '½ kilo'], [1000, '1 kilo'], [2000, '2 kilos']]
@@ -31,6 +35,9 @@ export default function Sales({ userId }: { userId: string }) {
   const [orderNote, setOrderNote] = useState('')
   const [customers, setCustomers] = useState<Customer[]>([])
   const [search, setSearch] = useState('')
+  const [mobileView, setMobileView] = useState<'catalog' | 'ticket'>('catalog')
+  const mobileSwitch = useRef<HTMLDivElement>(null)
+  const registerTitle = useRef<HTMLDivElement>(null)
   const [payMode, setPayMode] = useState<PayMode>('cash')
   const [mixed, setMixed] = useState({ cash: '', transfer: '', credit: '' })
   const [customerId, setCustomerId] = useState('')
@@ -130,6 +137,11 @@ export default function Sales({ userId }: { userId: string }) {
   const mixedLeft = total - (nums.cash + nums.transfer + nums.credit)
   const showCustomerNow = payMode === 'credit' || payMode === 'mixed'
 
+  function showMobileView(view: typeof mobileView) {
+    setMobileView(view)
+    if (mobileSwitch.current?.getClientRects().length) registerTitle.current?.scrollIntoView?.()
+  }
+
   function add(p: Product) {
     updatePos((current) => current.cart.some((l) => l.product.id === p.id) ? current : {
       ...current, cart: [...current.cart, { product: p, qty: p.sale_mode === 'weight' ? '250' : '1' }],
@@ -168,6 +180,7 @@ export default function Sales({ userId }: { userId: string }) {
     }))) return
     setPayMode('cash'); setMixed({ cash: '', transfer: '', credit: '' }); setCustomerId('')
     setOrderName(''); setOrderNote('')
+    showMobileView('catalog')
     setNotice(`Cobro de ${formatCOP(total)} guardado en este equipo.`)
     void sync(sales.length === 0)
   }
@@ -183,6 +196,7 @@ export default function Sales({ userId }: { userId: string }) {
       orders: [...current.orders.filter((item) => item.id !== order.id), order],
     }))) return
     setOrderName(''); setOrderNote('')
+    showMobileView('catalog')
     setNotice('Pedido guardado en este equipo.')
   }
 
@@ -207,7 +221,7 @@ export default function Sales({ userId }: { userId: string }) {
 
   return (
     <>
-      <div className="register-title"><h1>Nueva venta</h1><p>Agrega productos para cobrar o guardar un pedido.</p></div>
+      <div ref={registerTitle} className="register-title"><h1>Nueva venta</h1><p>Agrega productos para cobrar o guardar un pedido.</p></div>
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
       {!pos && <Alert>No se pudo leer la caja local de este navegador.</Alert>}
       {!online && <p role="status" className="mb-3 font-semibold">Sin internet · Cobros solo en efectivo y pedidos locales</p>}
@@ -232,7 +246,8 @@ export default function Sales({ userId }: { userId: string }) {
                 <Btn variant="ghost" disabled={cart.length > 0} onClick={() => {
                   if (updatePos((current) => ({ ...current, cart: order.cart, discount: order.discount, orderId: order.id }))) {
                     setOrderName(order.name); setOrderNote(order.note)
-                    document.getElementById('venta-actual')?.scrollIntoView?.()
+                    showMobileView('ticket')
+                    if (!mobileSwitch.current?.getClientRects().length) document.getElementById('venta-actual')?.scrollIntoView?.()
                   }
                 }}>Abrir pedido</Btn>
               </li>
@@ -241,8 +256,16 @@ export default function Sales({ userId }: { userId: string }) {
         </section>
       )}
 
-      <div className="register-grid">
-        <section aria-label="Productos" className="register-catalog">
+      <div ref={mobileSwitch} className="register-switch" role="group" aria-label="Vista de venta en celular">
+        <button type="button" aria-pressed={mobileView === 'catalog'} aria-controls="catalogo-venta"
+          onClick={() => showMobileView('catalog')}>Productos</button>
+        <button type="button" aria-pressed={mobileView === 'ticket'} aria-controls="venta-actual"
+          onClick={() => showMobileView('ticket')}>
+          Venta{lines.length > 0 && <strong>{formatCOP(total)}</strong>}
+        </button>
+      </div>
+      <div className="register-grid" data-mobile-view={mobileView}>
+        <section id="catalogo-venta" aria-label="Productos" className="register-catalog">
           <div className="register-section-title">
             <h2>Catálogo</h2>
             {products && <span>{products.filter((product) => product.stock > 0).length} disponibles</span>}
@@ -265,7 +288,7 @@ export default function Sales({ userId }: { userId: string }) {
                       className="register-product" data-selected={inCart}>
                       {p.image_url && !p.image_url.startsWith('emoji:')
                         ? <ProductPhoto key={p.image_url} name={p.name} url={p.image_url} className="register-thumb" />
-                        : <span aria-hidden="true" className="register-thumb">{p.name.trim().slice(0, 2).toUpperCase()}</span>}
+                        : <span aria-hidden="true" className="register-thumb register-monogram">{p.name.trim().slice(0, 2).toUpperCase()}</span>}
                       <span className="register-product-copy">
                         <strong>{p.name}</strong>
                         <span>{formatCOP(p.price)}{p.sale_mode === 'weight' ? ' / kg' : ''}</span>
@@ -344,13 +367,18 @@ export default function Sales({ userId }: { userId: string }) {
                 <span className="register-amount">{formatCOP(total)}</span>
               </p>
 
-              <div>
+              <div className="register-pay-desktop">
                 <p className="text-base font-semibold">¿Cómo paga?</p>
-                <Choice<PayMode> value={payMode} onChange={setPayMode}
-                  options={[
-                    { value: 'cash', label: 'Efectivo', icon: '💵' }, { value: 'transfer', label: 'Transferencia', icon: '📱' },
-                    { value: 'credit', label: 'Fiado', icon: '📒' }, { value: 'mixed', label: 'Varias formas', icon: '🔀' },
-                  ]} />
+                <Choice<PayMode> value={payMode} onChange={setPayMode} options={payModes} />
+              </div>
+              <div className="register-pay-mobile">
+                <label htmlFor="venta-medio-pago">Medio de pago</label>
+                <select id="venta-medio-pago" value={payMode} onChange={(event) => {
+                  const method = payModes.find(({ value }) => value === event.target.value)
+                  if (method) setPayMode(method.value)
+                }}>
+                  {payModes.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                </select>
               </div>
 
               {payMode === 'mixed' && (
@@ -377,7 +405,7 @@ export default function Sales({ userId }: { userId: string }) {
 
               {payError && <Alert>{payError}</Alert>}
               {!online && payMode !== 'cash' && <Alert>Selecciona efectivo para cobrar sin internet.</Alert>}
-              <Btn variant="good" onClick={confirm} disabled={!canConfirm} className="w-full py-4 text-2xl">
+              <Btn variant="good" onClick={confirm} disabled={!canConfirm} className="register-charge w-full py-4 text-2xl">
                 {syncing ? 'Sincronizando…' : `Cobrar ${formatCOP(total)}`}
               </Btn>
               <details open={orderId ? true : undefined} className="rounded-xl border-2 border-gray-200 p-3">
@@ -390,13 +418,6 @@ export default function Sales({ userId }: { userId: string }) {
           )}
         </section>
       </div>
-      {lines.length > 0 && (
-        <div className="register-mobile">
-          <a href="#venta-actual">
-            <span>Ver venta · {lines.length}</span><strong>{formatCOP(total)} <span aria-hidden="true">→</span></strong>
-          </a>
-        </div>
-      )}
       {receiptId && <Receipt saleId={receiptId} onClose={() => setReceiptId(null)} />}
     </>
   )
