@@ -1,47 +1,116 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { formatCOP, formatQuantity, lineTotal, parseCOP } from '../lib/money'
 import { errMsg, toInt } from '../lib/db'
 import { paymentsPayload, validatePayments } from '../lib/sales'
 import type { Customer, Product } from '../lib/types'
+import { catalogForSale, posKey, readPos, savePos, type LocalPos, type PendingSale } from '../lib/localPos'
 import { Alert, Btn, Choice, Empty, Field, PageTitle, inputCls } from '../components/ui'
 import ProductPhoto from '../components/ProductPhoto'
 import Receipt from '../components/Receipt'
 
 type PayMode = 'cash' | 'transfer' | 'credit' | 'mixed'
-interface CartLine { product: Product; qty: string }
 
 const money = (s: string): number => (s.trim() === '' ? 0 : parseCOP(s))
 const gramChips: [number, string][] = [[250, '¼ kilo'], [500, '½ kilo'], [1000, '1 kilo'], [2000, '2 kilos']]
 
-export default function Sales() {
-  const [products, setProducts] = useState<Product[] | null>(null)
+export default function Sales({ userId }: { userId: string }) {
+  const storageKey = posKey(userId)
+  const [pos, setPos] = useState<LocalPos | null>(() => {
+    try { return readPos(storageKey) } catch { return null }
+  })
+  const posRef = useRef(pos)
+  const { cart, discount, orders, sales, orderId } = pos ?? { cart: [], discount: '', orders: [], sales: [], orderId: null }
+  const [online, setOnline] = useState(navigator.onLine)
+  const [syncing, setSyncing] = useState(false)
+  const syncLock = useRef(false)
+  const [syncError, setSyncError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [orderName, setOrderName] = useState('')
+  const [orderNote, setOrderNote] = useState('')
   const [customers, setCustomers] = useState<Customer[]>([])
   const [search, setSearch] = useState('')
-  const [cart, setCart] = useState<CartLine[]>([])
-  const [discount, setDiscount] = useState('')
   const [payMode, setPayMode] = useState<PayMode>('cash')
   const [mixed, setMixed] = useState({ cash: '', transfer: '', credit: '' })
   const [customerId, setCustomerId] = useState('')
   const [newCustomer, setNewCustomer] = useState('')
-  const [key, setKey] = useState(() => crypto.randomUUID())
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [receiptId, setReceiptId] = useState<string | null>(null)
 
+  const updatePos = useCallback((update: (current: LocalPos) => LocalPos) => {
+    if (!posRef.current) return false
+    try {
+      const next = update(readPos(storageKey))
+      savePos(storageKey, next)
+      posRef.current = next
+      setPos(next)
+      return true
+    } catch {
+      setError('No se pudo guardar en este equipo. Revisa el almacenamiento del navegador antes de cobrar.')
+      return false
+    }
+  }, [storageKey])
+
   const load = useCallback(async () => {
+    if (!navigator.onLine) return
     const [p, c] = await Promise.all([
-      supabase.from('products').select('*').eq('active', true).gt('stock', 0).order('name'),
+      supabase.from('products').select('*').eq('active', true).order('name'),
       supabase.from('customers').select('*').order('name'),
     ])
     if (p.error) setError(errMsg(p.error))
-    setProducts((p.data ?? []) as Product[])
-    setCustomers(((c.data ?? []) as Customer[]).filter((x) => x.active !== false))
-  }, [])
-  useEffect(() => { load() }, [load])
+    else if (!syncLock.current) updatePos((current) => ({ ...current, catalog: p.data as Product[] }))
+    if (!c.error) setCustomers((c.data as Customer[]).filter((x) => x.active !== false))
+  }, [updatePos])
 
-  const lines = cart.map((l) => {
+  const sync = useCallback(async (showReceipt = false) => {
+    if (syncLock.current || !navigator.onLine || !posRef.current?.sales.length) return
+    syncLock.current = true
+    setSyncing(true)
+    setSyncError('')
+    try {
+      for (const { total, createdAt, ...payload } of posRef.current.sales) {
+        const { data, error } = await supabase.rpc('create_sale', payload)
+        if (error || !data) {
+          setSyncError(`Cobro del ${new Date(createdAt).toLocaleString('es-CO')} por ${formatCOP(total)} pendiente. ${errMsg(error)}`)
+          break
+        }
+        const saved = updatePos((current) => ({
+          ...current,
+          catalog: current.catalog && catalogForSale(current.catalog, [{ ...payload, total, createdAt }]),
+          sales: current.sales.filter((sale) => sale.p_key !== payload.p_key),
+        }))
+        if (!saved) break
+        if (showReceipt) setReceiptId(data as string)
+      }
+    } catch {
+      setSyncError('No se pudo sincronizar. Los cobros siguen guardados en este equipo.')
+    } finally {
+      syncLock.current = false
+      setSyncing(false)
+      void load()
+    }
+  }, [load, updatePos])
+
+  useEffect(() => {
+    const onOnline = () => { setOnline(true); void load(); void sync() }
+    const onOffline = () => setOnline(false)
+    onOnline()
+    setOnline(navigator.onLine)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [load, sync])
+
+  const products = pos?.catalog ? catalogForSale(pos.catalog, sales) : null
+  const byId = new Map(products?.map((product) => [product.id, product]))
+
+  const lines = cart.map((line) => {
+    const product = byId.get(line.product.id) ?? { ...line.product, stock: 0 }
+    const l = { ...line, product }
     const q = toInt(l.qty)
     const ok = Number.isInteger(q) && q > 0 && q <= l.product.stock
     const problem = ok ? '' : Number.isInteger(q) && q > l.product.stock
@@ -57,17 +126,22 @@ export default function Sales() {
     ? { cash: money(mixed.cash), transfer: money(mixed.transfer), credit: money(mixed.credit) }
     : { cash: payMode === 'cash' ? total : 0, transfer: payMode === 'transfer' ? total : 0, credit: payMode === 'credit' ? total : 0 }
   const payError = lines.length === 0 ? null : validatePayments(total, nums, customerId !== '')
-  const canConfirm = !busy && lines.length > 0 && lines.every((l) => l.ok) && discOk && !payError
+  const canConfirm = !!pos && !syncing && (online || payMode === 'cash') && lines.length > 0 && lines.every((l) => l.ok) && discOk && !payError
   const mixedLeft = total - (nums.cash + nums.transfer + nums.credit)
   const showCustomerNow = payMode === 'credit' || payMode === 'mixed'
 
   function add(p: Product) {
-    setCart((c) => c.some((l) => l.product.id === p.id) ? c : [...c, { product: p, qty: p.sale_mode === 'weight' ? '250' : '1' }])
+    updatePos((current) => current.cart.some((l) => l.product.id === p.id) ? current : {
+      ...current, cart: [...current.cart, { product: p, qty: p.sale_mode === 'weight' ? '250' : '1' }],
+    })
   }
-  const setQty = (id: string, qty: string) => setCart((c) => c.map((x) => x.product.id === id ? { ...x, qty } : x))
+  const setQty = (id: string, qty: string) => updatePos((current) => ({
+    ...current, cart: current.cart.map((x) => x.product.id === id ? { ...x, qty } : x),
+  }))
+  const setDiscount = (value: string) => updatePos((current) => ({ ...current, discount: value }))
 
   async function addCustomer() {
-    if (!newCustomer.trim()) return
+    if (!online || !newCustomer.trim()) return
     const { data, error } = await supabase.from('customers').insert({ name: newCustomer.trim() }).select().single()
     if (error) return setError(errMsg(error))
     setCustomers((c) => [...c, data as Customer])
@@ -75,25 +149,44 @@ export default function Sales() {
     setNewCustomer('')
   }
 
-  async function confirm() {
-    setBusy(true)
+  function confirm() {
+    if (!canConfirm) return
     setError('')
-    const { data, error } = await supabase.rpc('create_sale', {
+    const sale: PendingSale = {
       p_items: lines.map((l) => ({ product_id: l.product.id, quantity: l.q })),
       p_payments: paymentsPayload(nums),
       p_customer_id: customerId || null,
       p_discount: disc,
-      p_key: key,
-    })
-    setBusy(false)
-    if (error) return setError(errMsg(error))   // se conserva la misma clave: reintentar no duplica
-    setReceiptId(data as string)
-    setCart([]); setDiscount(''); setPayMode('cash'); setMixed({ cash: '', transfer: '', credit: '' }); setCustomerId('')
-    setKey(crypto.randomUUID())
-    load()
+      p_key: crypto.randomUUID(),
+      total,
+      createdAt: new Date().toISOString(),
+    }
+    if (!updatePos((current) => ({
+      ...current, cart: [], discount: '', orderId: null,
+      orders: current.orders.filter((order) => order.id !== current.orderId),
+      sales: [...current.sales, sale],
+    }))) return
+    setPayMode('cash'); setMixed({ cash: '', transfer: '', credit: '' }); setCustomerId('')
+    setOrderName(''); setOrderNote('')
+    setNotice(`Cobro de ${formatCOP(total)} guardado en este equipo.`)
+    void sync(sales.length === 0)
   }
 
-  const results = (products ?? []).filter((p) => p.name.toLowerCase().includes(search.toLowerCase())).slice(0, 60)
+  function saveOrder() {
+    if (!cart.length || !orderName.trim()) return
+    const order = {
+      id: orderId ?? crypto.randomUUID(), name: orderName.trim(), note: orderNote.trim(),
+      ready: orders.find((item) => item.id === orderId)?.ready ?? false, cart, discount,
+    }
+    if (!updatePos((current) => ({
+      ...current, cart: [], discount: '', orderId: null,
+      orders: [...current.orders.filter((item) => item.id !== order.id), order],
+    }))) return
+    setOrderName(''); setOrderNote('')
+    setNotice('Pedido guardado en este equipo.')
+  }
+
+  const results = (products ?? []).filter((p) => p.stock > 0 && p.name.toLowerCase().includes(search.toLowerCase())).slice(0, 60)
 
   const customerBlock = (
     <div className="space-y-3">
@@ -107,7 +200,7 @@ export default function Sales() {
         <Field label="¿No está en la lista? Escribe su nombre">
           <input className={inputCls} value={newCustomer} onChange={(e) => setNewCustomer(e.target.value)} />
         </Field>
-        <Btn variant="ghost" onClick={addCustomer}>Crear</Btn>
+        <Btn variant="ghost" disabled={!online} onClick={addCustomer}>Crear</Btn>
       </div>
     </div>
   )
@@ -116,11 +209,42 @@ export default function Sales() {
     <>
       <PageTitle>Vender</PageTitle>
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
+      {!pos && <Alert>No se pudo leer la caja local de este navegador.</Alert>}
+      {!online && <p role="status" className="mb-3 font-semibold">Sin internet · Cobros solo en efectivo y pedidos locales</p>}
+      {notice && <p role="status" className="mb-3">{notice}</p>}
+      {sales.length > 0 && (
+        <div className="mb-4 rounded-xl border bg-white p-3">
+          <p role="status">{sales.length} cobros pendientes de sincronizar · {formatCOP(sales.reduce((sum, sale) => sum + sale.total, 0))}</p>
+          {syncError && <Alert>{syncError}</Alert>}
+          <Btn variant="ghost" disabled={!online || syncing} onClick={() => void sync()}>{syncing ? 'Sincronizando…' : 'Reintentar sincronización'}</Btn>
+        </div>
+      )}
+      {orders.length > 0 && (
+        <section aria-label="Pedidos de este equipo" className="mb-4 rounded-xl border bg-white p-3">
+          <h2 className="text-lg font-bold">Pedidos de este equipo</h2>
+          <ul className="space-y-2">
+            {orders.map((order) => (
+              <li key={order.id} className="flex flex-wrap items-center gap-2">
+                <span className="flex-1"><b>{order.name}</b> · {order.ready ? 'Listo' : 'Pendiente'}{order.note && ` · ${order.note}`}</span>
+                {!order.ready && <Btn variant="ghost" onClick={() => updatePos((current) => ({
+                  ...current, orders: current.orders.map((item) => item.id === order.id ? { ...item, ready: true } : item),
+                }))}>Marcar listo</Btn>}
+                <Btn variant="ghost" disabled={cart.length > 0} onClick={() => {
+                  if (updatePos((current) => ({ ...current, cart: order.cart, discount: order.discount, orderId: order.id }))) {
+                    setOrderName(order.name); setOrderNote(order.note)
+                    document.getElementById('venta-actual')?.scrollIntoView?.()
+                  }
+                }}>Abrir pedido</Btn>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="grid lg:grid-cols-[1fr_27rem] gap-5 items-start">
         <section aria-label="Productos" className="space-y-3">
           <input aria-label="Buscar producto" placeholder="🔍 Buscar producto…" value={search} onChange={(e) => setSearch(e.target.value)} className={`${inputCls} mt-0`} />
-          {products === null ? <Empty>Cargando productos…</Empty> : products.length === 0 ? (
+          {products === null ? <Empty>{online ? 'Cargando productos…' : 'Conéctate una vez para descargar el catálogo de caja.'}</Empty> : !products.some((p) => p.stock > 0) ? (
             <div className="bg-white rounded-2xl border-2 border-gray-200 text-center p-8 space-y-4">
               <p className="text-2xl font-bold">Todavía no hay productos para vender</p>
               <p className="text-lg text-gray-700">Un producto aparece aquí cuando tiene existencias. Ve a Productos, agrégalo y escribe cuánto tienes.</p>
@@ -149,7 +273,7 @@ export default function Sales() {
           )}
         </section>
 
-        <section aria-label="Venta actual" className="bg-white rounded-2xl border-2 border-gray-200 p-4 space-y-4 lg:sticky lg:top-4">
+        <section id="venta-actual" aria-label="Venta actual" className="scroll-mt-4 bg-white rounded-2xl border-2 border-gray-200 p-4 space-y-4 lg:sticky lg:top-4">
           <h3 className="text-2xl font-extrabold">La venta</h3>
           {lines.length === 0 ? <Empty>Toca un producto de la lista para agregarlo</Empty> : (
             <ul className="divide-y-2 divide-gray-100">
@@ -160,7 +284,9 @@ export default function Sales() {
                   <li key={l.product.id} className="py-3 space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-lg font-bold leading-tight">{l.product.name}</span>
-                      <button type="button" aria-label={`Quitar ${l.product.name}`} onClick={() => setCart((c) => c.filter((x) => x.product.id !== l.product.id))}
+                      <button type="button" aria-label={`Quitar ${l.product.name}`} onClick={() => updatePos((current) => ({
+                        ...current, cart: current.cart.filter((x) => x.product.id !== l.product.id),
+                      }))}
                         className="rounded-xl border-2 border-red-300 text-red-700 px-3 py-1 text-base font-semibold hover:bg-red-50">Quitar</button>
                     </div>
                     {weight ? (
@@ -235,13 +361,27 @@ export default function Sales() {
               </details>
 
               {payError && <Alert>{payError}</Alert>}
+              {!online && payMode !== 'cash' && <Alert>Selecciona efectivo para cobrar sin internet.</Alert>}
               <Btn variant="good" onClick={confirm} disabled={!canConfirm} className="w-full py-4 text-2xl">
-                {busy ? 'Guardando…' : `Cobrar ${formatCOP(total)}`}
+                {syncing ? 'Sincronizando…' : `Cobrar ${formatCOP(total)}`}
               </Btn>
+              <details open={orderId ? true : undefined} className="rounded-xl border-2 border-gray-200 p-3">
+                <summary className="cursor-pointer font-semibold">Guardar como pedido</summary>
+                <Field label="Nombre para el pedido"><input className={inputCls} value={orderName} onChange={(e) => setOrderName(e.target.value)} /></Field>
+                <Field label="Nota del pedido"><input className={inputCls} value={orderNote} onChange={(e) => setOrderNote(e.target.value)} /></Field>
+                <Btn variant="ghost" disabled={!orderName.trim()} onClick={saveOrder}>Guardar pedido</Btn>
+              </details>
             </div>
           )}
         </section>
       </div>
+      {lines.length > 0 && (
+        <div className="sticky bottom-0 z-30 mt-3 bg-white p-2 shadow-lg lg:hidden">
+          <a href="#venta-actual" className="block rounded-xl bg-sol-700 p-3 text-center font-bold text-white">
+            Ver venta · {lines.length} productos · {formatCOP(total)}
+          </a>
+        </div>
+      )}
       {receiptId && <Receipt saleId={receiptId} onClose={() => setReceiptId(null)} />}
     </>
   )

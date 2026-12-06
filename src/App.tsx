@@ -7,6 +7,7 @@ import { Alert, Btn, Field, inputCls } from './components/ui'
 import { BUSINESS_NAME } from './lib/brand'
 import Sales from './pages/Sales'
 import SalesHistory from './pages/SalesHistory'
+import Cash from './pages/Cash'
 import Products from './pages/Products'
 import Customers from './pages/Customers'
 import Debts from './pages/Debts'
@@ -79,9 +80,10 @@ export default function App() {
       <Route path="/ingresar" element={session ? <Navigate to="/" replace /> : <Login />} />
       {/* Internas: requieren sesión */}
       <Route element={session ? <Layout /> : <Navigate to="/ingresar" replace />}>
-        <Route path="/" element={<Sales />} />
+        <Route path="/" element={session && <Sales key={session.user.id} userId={session.user.id} />} />
         <Route path="/pedidos" element={<Orders />} />
         <Route path="/historial" element={<SalesHistory />} />
+        <Route path="/caja" element={session && <Cash userId={session.user.id} />} />
         <Route path="/productos" element={<Products />} />
         <Route path="/clientes" element={<Customers />} />
         <Route path="/deudas" element={<Debts />} />

@@ -40,7 +40,12 @@ export default function Reports() {
       supabase.rpc('report_top_products', { p_from: from, p_to: to }),
       supabase.from('products').select('*').eq('active', true).order('name'),
     ])
-    if (s.error) setError(errMsg(s.error))
+    const problems = [
+      s.error && `Resumen: ${errMsg(s.error)}`,
+      t.error && `Productos vendidos: ${errMsg(t.error)}`,
+      p.error && `Existencias: ${errMsg(p.error)}`,
+    ].filter(Boolean)
+    setError(problems.join(' · '))
     setSum((s.data ?? null) as Summary | null)
     setTop(((t.data ?? []) as Top[]).map((r) => ({ ...r, quantity: Number(r.quantity), revenue: Number(r.revenue), cost: Number(r.cost) })))
     setStock((p.data ?? []) as Product[])
@@ -64,6 +69,7 @@ export default function Reports() {
   ])
 
   const low = stock.filter((p) => p.stock <= p.min_stock)
+  const zeroCost = stock.filter((p) => p.cost === 0)
 
   return (
     <>
@@ -75,7 +81,17 @@ export default function Reports() {
         <Btn variant="ghost" onClick={exportSales}>Exportar ventas (CSV)</Btn>
       </div>
       {from > to && <Alert>La fecha inicial no puede ser posterior a la final.</Alert>}
-      {error && <Alert>{error}</Alert>}
+      {error && (
+        <div className="mb-3 space-y-2">
+          <Alert>{error}</Alert>
+          <Btn variant="ghost" disabled={from > to} onClick={() => void load()}>Reintentar consulta</Btn>
+        </div>
+      )}
+      {zeroCost.length > 0 && (
+        <p role="status" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3">
+          {zeroCost.length} productos activos tienen costo registrado en $0. Revisa esos costos para calcular la utilidad de sus próximas ventas.
+        </p>
+      )}
 
       {sum && (
         <>
@@ -101,7 +117,7 @@ export default function Reports() {
       )}
 
       <div className="flex items-center justify-between mt-6 mb-2"><h3 className="font-bold">Productos más vendidos</h3><Btn variant="ghost" onClick={exportTop} disabled={top.length === 0}>Exportar (CSV)</Btn></div>
-      {top.length === 0 ? <Empty>Sin ventas en este período</Empty> : (
+      {top.length === 0 ? !error && <Empty>Sin ventas en este período</Empty> : (
         <div className="overflow-x-auto bg-white rounded-xl border">
           <table className="w-full text-sm">
             <thead className="text-left bg-sol-100"><tr><th className="p-2">Producto</th><th className="p-2">Cantidad</th><th className="p-2">Ingresos</th><th className="p-2">Costo</th></tr></thead>
@@ -114,7 +130,7 @@ export default function Reports() {
       )}
 
       <div className="flex items-center justify-between mt-6 mb-2"><h3 className="font-bold">Existencias actuales ({low.length} con stock bajo)</h3><Btn variant="ghost" onClick={exportStock} disabled={stock.length === 0}>Exportar (CSV)</Btn></div>
-      {stock.length === 0 ? <Empty>No hay productos activos</Empty> : (
+      {stock.length === 0 ? !error && <Empty>No hay productos activos</Empty> : (
         <div className="overflow-x-auto bg-white rounded-xl border">
           <table className="w-full text-sm">
             <thead className="text-left bg-sol-100"><tr><th className="p-2">Producto</th><th className="p-2">Existencias</th><th className="p-2">Mínimo</th></tr></thead>

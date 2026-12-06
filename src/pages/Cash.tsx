@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { formatCOP } from '../lib/money'
 import { errMsg, fmtDate, toInt } from '../lib/db'
+import { posKey, readPos } from '../lib/localPos'
 import { useProfiles } from '../lib/hooks'
 import { methodLabel, type CashMovement, type CashSession, type Method } from '../lib/types'
 import { Alert, Btn, Empty, Field, PageTitle, inputCls } from '../components/ui'
@@ -11,7 +12,7 @@ const kindLabel: Record<string, string> = {
   expense: 'Gastos', withdrawal: 'Retiros', deposit: 'Ingresos',
 }
 
-export default function Cash() {
+export default function Cash({ userId }: { userId: string }) {
   const [session, setSession] = useState<CashSession | null>(null)
   const [moves, setMoves] = useState<CashMovement[]>([])
   const [past, setPast] = useState<CashSession[]>([])
@@ -60,6 +61,13 @@ export default function Cash() {
   function close(e: FormEvent) {
     e.preventDefault()
     if (!session) return
+    try {
+      if (readPos(posKey(userId)).sales.length) {
+        return setError('Hay cobros pendientes en este equipo. Sincronízalos en Vender antes de cerrar caja.')
+      }
+    } catch {
+      return setError('No se pudo verificar si quedan cobros pendientes en este equipo.')
+    }
     const c = toInt(counted)
     if (!Number.isInteger(c) || c < 0) return setError('El valor contado debe ser un entero igual o mayor que cero')
     if (!window.confirm('¿Cerrar la caja? Esta acción no se puede deshacer.')) return
@@ -81,6 +89,7 @@ export default function Cash() {
   return (
     <>
       <PageTitle>Caja</PageTitle>
+      <p className="mb-3 text-sm">Sincroniza los cobros de todos los equipos antes de cerrar el turno.</p>
       {error && <div className="mb-3"><Alert>{error}</Alert></div>}
 
       {!session ? (

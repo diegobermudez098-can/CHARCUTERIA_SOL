@@ -9,7 +9,7 @@ const main: [string, string, string][] = [
   ['/', '🛒', 'Vender'], ['/productos', '📦', 'Productos'], ['/clientes', '👥', 'Clientes'], ['/deudas', '📒', 'Quién me debe'],
 ]
 const more: [string, string][] = [
-  ['/gastos', 'Gastos'], ['/pedidos', 'Pedidos'], ['/historial', 'Ventas hechas'],
+  ['/caja', 'Caja'], ['/gastos', 'Gastos'], ['/pedidos', 'Pedidos'], ['/historial', 'Ventas hechas'],
   ['/reportes', 'Reportes'], ['/auditoria', 'Registro de cambios'], ['/ajustes', 'Ajustes'],
 ]
 
